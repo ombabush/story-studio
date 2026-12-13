@@ -58,7 +58,8 @@ abstract class TestCase extends Testbench
 
     protected function defineDatabaseMigrations(): void
     {
-        $this->loadMigrationsFrom(__DIR__.'/Host/migrations');
+        $this->loadMigrationsFrom(__DIR__.'/Host/migrations/users');
+        $this->loadMigrationsFrom(__DIR__.'/Host/migrations/media');
     }
 
     protected function setUp(): void

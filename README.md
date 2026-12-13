@@ -8,7 +8,7 @@ Status: 0.x — the API and the interaction format (1.0-draft.1) may still chang
 
 ## Requirements
 
-PHP 8.3+, Laravel 12, Livewire 3.5+, spatie/laravel-medialibrary 11, kalnoy/nestedset 6. `ext-zip` for CBZ/ZIP
+PHP 8.3+, Laravel 12 or 13, Livewire 3.5+ or 4, spatie/laravel-medialibrary 11, kalnoy/nestedset 6 (Laravel 12) or 7 (Laravel 13). `ext-zip` for CBZ/ZIP
 uploads, `ext-gd` only for the demo command.
 
 ## Install
@@ -38,7 +38,7 @@ What the host must provide (each of these is checked by `tests/Conformance`):
 ```
 
 Assets are served by the package itself (`/story-studio-assets/…`) and printed once per response. The script
-registers Alpine components into the Alpine your app already runs (Livewire 3 ships one) and never boots a
+registers Alpine components into the Alpine your app already runs (Livewire ships one) and never boots a
 second copy.
 
 The package's own pages load their typefaces from Google Fonts; set `STORY_STUDIO_FONTS=false` to use system
@@ -87,7 +87,7 @@ carries the same bytes plus pictures: `story-studio:fixture <story-id> --export=
 ## Tests
 
 ```bash
-composer install && vendor/bin/phpunit        # the package in a bare Laravel 12 host (Orchestra Testbench)
+composer install && vendor/bin/phpunit        # the package in a bare Laravel host (Orchestra Testbench)
 node --test tests/js/geometry.test.mjs        # hit-testing geometry of the reader
 ```
 

@@ -44,7 +44,7 @@ class StoryStudioServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->publishes([__DIR__.'/../config/story-studio.php' => config_path('story-studio.php')], 'story-studio-config');
             $this->publishes([__DIR__.'/../resources/views' => resource_path('views/vendor/story-studio')], 'story-studio-views');
-            $this->commands([Console\ImportCommand::class, Console\DemoCommand::class, Console\FixtureCommand::class]);
+            $this->commands([Console\ImportCommand::class, Console\DemoCommand::class, Console\FixtureCommand::class, Console\NativeCommand::class]);
         }
     }
 

@@ -19,7 +19,60 @@
     return c ? { 'X-XSRF-TOKEN': decodeURIComponent(c[1]) } : {};
   }
 
+  // ── The one door to the host ─────────────────────────────────────────────────────────────────
+  // On the web the reader talks to its Laravel routes. In a native shell (cfg.host === 'native', the
+  // macOS client's WKWebView) the same calls become typed envelopes on the `storyReader` message
+  // handler: {v: 1, id, cmd, story, payload}, answered by window.__storyReaderReply(id, ok, data).
+  // The command set is closed; nothing else in the reader knows which host it runs in.
+  var nativeWaiting = {}, nativeSeq = 0;
+  window.__storyReaderReply = function (id, ok, data) {
+    var w = nativeWaiting[id]; if (!w) return;
+    delete nativeWaiting[id];
+    if (ok) w.resolve(data); else w.reject(data);
+  };
+  function hostOf(cfg) {
+    var mh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.storyReader;
+    if (cfg.host === 'native') {
+      var send = function (cmd, payload) {
+        if (!mh) return Promise.reject('no-bridge');
+        return new Promise(function (resolve, reject) {
+          var id = ++nativeSeq;
+          nativeWaiting[id] = { resolve: resolve, reject: reject };
+          mh.postMessage({ v: 1, id: id, cmd: cmd, story: cfg.story.id, payload: payload });
+        });
+      };
+      return {
+        prefs: function (body) { return send('savePrefs', body); },
+        mark: function (body) { return send('saveMark', body); },
+        progress: function (body) { return send('saveReadingState', body); },
+        // A native edition ships every page it may show; there is nothing to fetch.
+        pages: function () { return Promise.resolve({ pages: [] }); },
+        open: function (url) { send('openExternal', { url: url }).catch(function () {}); },
+        ready: function () { send('ready', { version: 1 }).catch(function () {}); },
+      };
+    }
+    var post = function (url, body) {
+      return fetch(url, {
+        method: 'POST', credentials: 'same-origin',
+        headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, csrf()),
+        body: JSON.stringify(body),
+      });
+    };
+    return {
+      prefs: function (body) { return post(cfg.endpoints.prefs, body); },
+      mark: function (body) { return post(cfg.endpoints.marks, body).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }); },
+      progress: function (body) { return post(cfg.endpoints.progress, body); },
+      pages: function (ids) {
+        var url = cfg.endpoints.pages + (cfg.endpoints.pages.indexOf('?') < 0 ? '?' : '&') + 'ids=' + encodeURIComponent(ids.join(','));
+        return fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : { pages: [] }; });
+      },
+      open: function (url) { var w = window.open(url, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; },
+      ready: function () {},
+    };
+  }
+
   function reader(cfg) {
+    var host = hostOf(cfg);
     return Object.assign({
       cfg: cfg,
       manifest: cfg.manifest || [],
@@ -81,6 +134,7 @@
         window.addEventListener('resize', function () { self.ixCancel(); });
         document.addEventListener('fullscreenchange', function () { self.full = document.fullscreenElement === self.$root; self.wake(); });
         this.ixInit();
+        host.ready();
       },
 
       // ── interface strings (catalog.strings, lang/*/reader.php) ──
@@ -105,11 +159,7 @@
         clearTimeout(this._prefTimer[scope]);
         var send = function () {
           var body = self._prefQueue[scope]; self._prefQueue[scope] = {};
-          return fetch(cfg.endpoints.prefs, {
-            method: 'POST', credentials: 'same-origin',
-            headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, csrf()),
-            body: JSON.stringify({ scope: scope, prefs: body }),
-          }).catch(function () {});
+          return host.prefs({ scope: scope, prefs: body }).catch(function () {});
         };
         if (now) return send();
         this._prefTimer[scope] = setTimeout(send, 800);
@@ -188,7 +238,7 @@
         return out;
       },
       host(url) { try { return new URL(url).host; } catch (e) { return ''; } },
-      listen(url) { var w = window.open(url, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; },
+      listen(url) { host.open(url); },
       duration(s) { return s ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : ''; },
 
       // ── order ─────────────────────────────────────────
@@ -272,12 +322,8 @@
         .map(function (m) { return { page: m.page, text: m.text, n: self.manifest[self.indexOf(m.page)].n }; }).sort(function (a, b) { return a.n - b.n; }); },
       saveMark(kind, on, text) {
         var self = this, e = this.current(); if (!e) return;
-        fetch(cfg.endpoints.marks, {
-          method: 'POST', credentials: 'same-origin',
-          headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, csrf()),
-          body: JSON.stringify({ page: e.id, kind: kind, on: on, text: text }),
-        }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-          .then(function (d) { self.marks = d.marks || []; })
+        host.mark({ page: e.id, kind: kind, on: on, text: text })
+          .then(function (d) { self.marks = (d && d.marks) || []; })
           .catch(function () { self.flash(self.t('offline')); });
       },
       toggleBookmark() { var e = this.current(); if (!e) return; var on = !this.isBookmarked(e.id); this.saveMark('bookmark', on); this.flash(on ? this.t('bookmark_on') : this.t('bookmark_off')); },
@@ -394,9 +440,7 @@
       fetchPages(ids) {
         var self = this;
         ids.forEach(function (id) { self.loading[id] = true; });
-        var url = cfg.endpoints.pages + (cfg.endpoints.pages.indexOf('?') < 0 ? '?' : '&') + 'ids=' + encodeURIComponent(ids.join(','));
-        fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-          .then(function (r) { return r.ok ? r.json() : { pages: [] }; })
+        host.pages(ids)
           .then(function (d) { (d.pages || []).forEach(function (p) { self.cache[p.id] = p; }); })
           .catch(function () {})
           .finally(function () { ids.forEach(function (id) { delete self.loading[id]; }); });
@@ -408,11 +452,7 @@
         if (!e) return;
         clearTimeout(this._saveTimer);
         this._saveTimer = setTimeout(function () {
-          fetch(cfg.endpoints.progress, {
-            method: 'POST', credentials: 'same-origin',
-            headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, csrf()),
-            body: JSON.stringify({ page: e.id }),
-          }).catch(function () {});
+          host.progress({ page: e.id }).catch(function () {});
         }, 1200);
       },
       syncUrl() {
@@ -760,7 +800,7 @@
         var a = it.action;
         if (a.type === 'open-card') { this.ixCard = this.ixCardOf(it); this.$nextTick(function () { var c = self.$root.querySelector('[data-ss-ix-card-close]'); c && c.focus(); }); }
         else if (a.type === 'jump') this.ixJump(a.pageId, it.id, a.anchorId);
-        else if (a.type === 'open-url') { var w = window.open(a.url, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }
+        else if (a.type === 'open-url') host.open(a.url);
         else this.ixFlash(this.t('ix_media_unsupported'));
       },
       ixVerb(it) {

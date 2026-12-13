@@ -80,7 +80,7 @@ return [
         'marks' => ['bookmark', 'note'],
         // Story Reader interactions (docs/FORMAT.md): regions and text links on pages, from an
         // edition's interaction profile. Off by default while SR-01 is proven on real devices.
-        'interaction' => false,
+        'interaction' => (bool) env('STORY_STUDIO_INTERACTION', false),
         // Pages sent with the first response; the rest arrive in chunks around the reading position.
         'initial_window' => 6,
         'chunk' => 12,
